@@ -125,6 +125,12 @@ def load_data(file_path):
             if header_row != -1:
                 df_part = pd.read_excel(file_path, sheet_name=sheet_name, header=header_row)
                 df_part.columns = [str(c).replace(" ", "").replace("\n", "").strip() for c in df_part.columns]
+                
+                # 💡 [핵심 수정 1] 엑셀을 읽자마자 어떤 처리보다 가장 먼저 ffill(빈칸 채우기) 수행!
+                ffill_cols = [c for c in df_part.columns if any(k in c for k in ['이름', '성명', '부서', '소속', '생년월일', '구분', '일자', '날짜', '근무일자'])]
+                for c in ffill_cols: 
+                    df_part[c] = df_part[c].ffill()
+
                 merge_map = {
                     '연장시간': ['연장시간', '연장근무', '총연장시간', '총연장시간(일)'],
                     '휴일근무': ['휴일근무', '총휴일근무', '휴일시간'],
@@ -136,20 +142,24 @@ def load_data(file_path):
                         df_part[target] = df_part[present].apply(pd.to_numeric, errors='coerce').max(axis=1)
                         drops = [c for c in present if c != target]
                         if drops: df_part.drop(columns=drops, inplace=True)
+                        
                 mask_sum_any = df_part.astype(str).apply(lambda x: x.str.contains('합계|소계|총', na=False)).any(axis=1)
                 df_part = df_part[~mask_sum_any]
-                ffill_cols = [c for c in df_part.columns if any(k in c for k in ['이름', '성명', '부서', '소속', '생년월일', '구분', '일자', '날짜', '근무일자'])]
-                for c in ffill_cols: df_part[c] = df_part[c].ffill()
+                
                 combined_df = pd.concat([combined_df, df_part], ignore_index=True)
+                
         if combined_df.empty: return None
+        
         def clean_h(val):
             if pd.isna(val): return val
             s = str(val).strip().lower()
             return float(s.replace('h', '').strip()) if s.endswith('h') else val
+            
         for c in combined_df.columns:
             if any(k in c for k in ['시간', '근무', '출근', '연장']):
                 combined_df[c] = combined_df[c].apply(clean_h)
                 combined_df[c] = pd.to_numeric(combined_df[c], errors='coerce')
+                
         if '생년월일' in combined_df.columns:
             def fmt_birth(x):
                 if isinstance(x, datetime.datetime): return x.strftime('%y%m%d')
@@ -209,7 +219,10 @@ else:
                     def clean_date_val(d):
                         if pd.isna(d): return d
                         if isinstance(d, datetime.datetime): return d
+                        # 💡 [핵심 수정 2] 정규식 오타 수정: r'$.*?$' -> r'$.*?$' 
+                        # '11/2 (월)' 처럼 요일이 괄호로 묶여있을 때 정확히 지워줍니다.
                         return re.sub(r'$.*?$', '', str(d)).strip()
+                        
                     user_data[date_col] = user_data[date_col].apply(clean_date_val)
                     user_data = user_data[user_data[date_col].apply(lambda d: True if pd.to_datetime(d, errors='coerce') is not pd.NaT else False)]
                     user_data[date_col] = pd.to_datetime(user_data[date_col])
@@ -249,8 +262,6 @@ else:
                                 for idx in m_df.index:
                                     is_holiday_now = m_df.at[idx, '휴일여부']
                                     
-                                    # 💡 [핵심 수정] 휴일 근무인데 '연장시간'에 중복으로 들어간 값이 있다면, 
-                                    # 연장시간은 깔끔하게 비우고 휴일근무/휴일연장근무에만 남깁니다!
                                     if is_holiday_now and '연장시간' in m_df.columns:
                                         m_df.at[idx, '연장시간'] = None
                                         

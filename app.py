@@ -40,6 +40,8 @@ st.markdown("""
     .center-table tr:last-child td { background-color: #f1f5f9 !important; font-weight: 900 !important; color: #004aad !important; border-top: 2px solid #94a3b8; }
     .center-table tr:hover { background-color: #f8fafc; }
     .stRadio label { font-size: 1.2rem !important; font-weight: 800 !important; }
+    
+    .admin-title { font-size: 1.8rem; font-weight: 900; color: #b91c1c; margin-top: 20px; margin-bottom: 10px; border-bottom: 2px solid #fecaca; padding-bottom: 10px; }
 </style>
 """, unsafe_allow_html=True)
 
@@ -120,6 +122,7 @@ def load_data(file_path):
         all_sheets = pd.read_excel(file_path, sheet_name=None, header=None)
         combined_df = pd.DataFrame()
         for sheet_name, temp_df in all_sheets.items():
+            # [방어벽 1] (시간) 요약 탭 무시
             if "(시간)" in str(sheet_name): 
                 continue
                 
@@ -135,9 +138,9 @@ def load_data(file_path):
                 df_part = pd.read_excel(file_path, sheet_name=sheet_name, header=header_row)
                 df_part.columns = [str(c).replace(" ", "").replace("\n", "").strip() for c in df_part.columns]
                 
-                # 💡 [방어벽 1] 2배 뻥튀기 완벽 차단! (빈칸 채우기 전에 합계 줄부터 먼저 지워버림)
-                check_cols = df_part.columns[:15]
-                mask_sum = df_part[check_cols].astype(str).apply(lambda col: col.str.contains('합계|소계|총합', na=False)).any(axis=1)
+                # [방어벽 2] 빈칸 덮어쓰기 전에 합계 줄부터 박살
+                front_cols = df_part.columns[:10]
+                mask_sum = df_part[front_cols].astype(str).apply(lambda x: x.str.contains('합계|소계|총합', na=False)).any(axis=1)
                 df_part = df_part[~mask_sum]
                 
                 df_part.replace(r'^\s*$', np.nan, regex=True, inplace=True)
@@ -158,10 +161,15 @@ def load_data(file_path):
                         df_part[target] = df_part[present].apply(pd.to_numeric, errors='coerce').max(axis=1)
                         drops = [c for c in present if c != target]
                         if drops: df_part.drop(columns=drops, inplace=True)
-                
+
                 combined_df = pd.concat([combined_df, df_part], ignore_index=True)
                 
         if combined_df.empty: return None
+        
+        # [방어벽 3] 똑같은 행 삭제 (2중 뻥튀기 방지)
+        dup_cols = [c for c in ['이름', '성명', '일자', '날짜', '근무일자', '시작시간', '종료시간', '조기출근', '점심근무', '연장시간'] if c in combined_df.columns]
+        if dup_cols:
+            combined_df = combined_df.drop_duplicates(subset=dup_cols)
         
         def clean_h(val):
             if pd.isna(val): return val
@@ -198,8 +206,9 @@ else:
     with col_login:
         with st.form("login_form"):
             c1, c2 = st.columns(2)
-            input_name = c1.text_input("👤 이름", value=s_name)
-            input_birth = c2.text_input("🔒 생년월일(6자리)", value=s_birth, type="password")
+            input_name = c1.text_input("👤 이름 (관리자는 '관리자' 입력)", value=s_name)
+            # 💡 여기에서 안내 문구를 0032로 수정했습니다.
+            input_birth = c2.text_input("🔒 생년월일(6자리) (관리자 암호: 0032)", value=s_birth, type="password")
             remember_me = st.checkbox("💾 내 정보 계속 기억하기", value=True if s_name else False)
             submit = st.form_submit_button("내역 조회하기", use_container_width=True)
 
@@ -215,46 +224,55 @@ else:
 
             search_name = input_name.replace(" ", "")
             search_birth = input_birth.replace(" ", "")
-            name_col = next((c for c in ['이름', '성명'] if c in df.columns), None)
             
-            if name_col:
-                mask = df[name_col].astype(str).str.replace(" ", "").str.contains(search_name, na=False)
-                if search_birth: mask &= df['생년월일_검색용'].astype(str).str.contains(search_birth, na=False)
-                user_data = df[mask].copy()
+            # 💡 [관리자 모드 감지] 이름 "관리자", 비밀번호 "0032" 일 때 활성화!
+            is_admin_mode = (search_name == "관리자" and search_birth == "0032")
+            
+            if is_admin_mode:
+                user_data = df.copy() # 관리자는 전체 데이터를 봅니다.
             else:
-                mask = df.astype(str).apply(lambda x: x.str.replace(" ", "").str.contains(search_name, na=False)).any(axis=1)
-                user_data = df[mask].copy()
+                # 일반 사용자 개인 필터링
+                name_col = next((c for c in ['이름', '성명'] if c in df.columns), None)
+                if name_col:
+                    mask = df[name_col].astype(str).str.replace(" ", "").str.contains(search_name, na=False)
+                    if search_birth: mask &= df['생년월일_검색용'].astype(str).str.contains(search_birth, na=False)
+                    user_data = df[mask].copy()
+                else:
+                    mask = df.astype(str).apply(lambda x: x.str.replace(" ", "").str.contains(search_name, na=False)).any(axis=1)
+                    user_data = df[mask].copy()
 
             if user_data.empty: 
-                st.error("정보가 일치하지 않습니다. 이름과 생년월일을 다시 확인해주세요.")
+                if is_admin_mode:
+                    st.error("불러올 수 있는 데이터가 없습니다.")
+                else:
+                    st.error("정보가 일치하지 않습니다. 이름과 생년월일을 다시 확인해주세요.")
             else:
                 date_col = next((c for c in ['일자', '날짜', '근무일자'] if c in user_data.columns), None)
                 if not date_col and 'Unnamed: 4' in user_data.columns: date_col = 'Unnamed: 4'
                 
                 if date_col:
-                    # 💡 [방어벽 2] 1일~16일 날짜 완벽 부활 로직! (연도 누락 시 무조건 파일 기준 연도로 강제 결합)
+                    # [방어벽 4] 연도가 없으면 파일 연도 강제 부착
                     def clean_date_val(d):
                         if pd.isna(d): return d
                         if isinstance(d, (datetime.date, datetime.datetime, pd.Timestamp)): return d
                         s = str(d).strip()
                         s = re.sub(r'$.*?$', '', s) 
                         s = re.sub(r'$.*?$', '', s) 
-                        # 이미 날짜 형태에 공백이 들어간 경우(예: 2026-11-02 00:00) 대비
-                        if ' ' in s:
-                            s = s.split(' ')[0]
-                        s = re.sub(r'[^0-9\-\./]', '', s) 
-                        s = s.replace('.', '-').replace('/', '-').strip()
+                        s = s.strip()
                         
-                        parts = s.split('-')
-                        if len(parts) == 2 and parts[0] and parts[1]:
-                            s = f"{DEFAULT_YEAR}-{parts[0].zfill(2)}-{parts[1].zfill(2)}"
-                        elif len(parts) == 3 and len(parts[0]) == 2:
-                            s = f"20{parts[0]}-{parts[1].zfill(2)}-{parts[2].zfill(2)}"
+                        match = re.match(r'^(\d{1,2})[/\.\-](\d{1,2})$', s)
+                        if match:
+                            s = f"{DEFAULT_YEAR}-{match.group(1).zfill(2)}-{match.group(2).zfill(2)}"
+                        else:
+                            s = re.sub(r'[^0-9\-\./]', '', s)
+                            s = s.replace('.', '-').replace('/', '-')
                         return s
                         
                     user_data[date_col] = user_data[date_col].apply(clean_date_val)
                     user_data['_parsed_date'] = pd.to_datetime(user_data[date_col], errors='coerce', dayfirst=False)
                     user_data = user_data[user_data['_parsed_date'].notna()].copy()
+                    
+                    user_data = user_data[user_data['_parsed_date'].dt.year > 2000]
                     
                     user_data[date_col] = user_data['_parsed_date']
                     user_data.drop(columns=['_parsed_date'], inplace=True)
@@ -263,12 +281,13 @@ else:
                     user_data['휴일여부'] = user_data[date_col].apply(lambda d: True if d.dayofweek >= 5 or d.date() in kr_holidays or (d.month == 5 and d.day == 11) else False)
                     user_data['년도'] = user_data[date_col].dt.year
                     user_data['월'] = user_data[date_col].dt.month
-                    
-                    # 💡 유령 연도는 완전히 삭제
-                    user_data = user_data[user_data['년도'] > 2000]
-                    
                     years = sorted(user_data['년도'].unique(), reverse=True)
-                    st.markdown("<hr style='margin:20px 0;'>", unsafe_allow_html=True)
+                    
+                    if is_admin_mode:
+                        st.markdown("<div class='admin-title'>👨‍💼 관리자용 통합 대시보드</div>", unsafe_allow_html=True)
+                    else:
+                        st.markdown("<hr style='margin:20px 0;'>", unsafe_allow_html=True)
+                        
                     selected_year = st.radio("📅 조회할 년도를 선택하세요:", years, horizontal=True)
                     year_data = user_data[user_data['년도'] == selected_year].copy()
                     months = sorted(year_data['월'].unique())
@@ -297,7 +316,7 @@ else:
                                 m_df = year_data[year_data['월'] == m_num].copy()
                                 worked_dates = m_df[date_col].dt.date.unique().tolist()
                                 
-                                # 💡 10월 원본 수당 계산 로직 (차감식) 100% 보존
+                                # 공통: 원본 차감 로직 100% 동일하게 모든 인원에게 적용
                                 for idx in m_df.index:
                                     is_holiday_now = m_df.at[idx, '휴일여부']
                                     
@@ -334,68 +353,97 @@ else:
                                 keywords = ['조기출근', '점심근무', '연장시간', '야간연장근무', '휴일근무', '휴일연장근무', '휴일야간연장근무']
                                 time_cols = list(dict.fromkeys([kw for kw in keywords if kw in m_df.columns]))
                                 
-                                m_total = m_df[time_cols].fillna(0).sum().sum()
-                                
-                                col_cal, col_sum = st.columns([1, 2.5])
-                                with col_cal:
-                                    cal = calendar.monthcalendar(selected_year, m_num)
-                                    cal_html = f'<div class="cal-wrapper"><div class="cal-header">🗓️ {selected_year}년 {m_num}월</div><table class="cal-table"><tr><th>월</th><th>화</th><th>수</th><th>목</th><th>금</th><th class="cal-sat">토</th><th class="cal-sun">일</th></tr>'
-                                    for week in cal:
-                                        cal_html += "<tr>"
-                                        for j, day in enumerate(week):
-                                            if day == 0: cal_html += "<td></td>"
-                                            else:
-                                                curr_date = datetime.date(selected_year, m_num, day)
-                                                is_worked = curr_date in worked_dates
-                                                is_holiday_cal = (j == 6 or curr_date in kr_holidays or (curr_date.month == 5 and curr_date.day == 11))
-                                                classes = ["cal-sun"] if is_holiday_cal else (["cal-sat"] if j == 5 else [""])
-                                                if is_worked: cal_html += f"<td><div class='cal-day cal-worked'>{day}</div></td>"
-                                                else: cal_html += f"<td><div class='cal-day {' '.join(classes)}'>{day}</div></td>"
-                                        cal_html += "</tr>"
-                                    cal_html += '</table></div>'
-                                    st.markdown(cal_html, unsafe_allow_html=True)
-                                
-                                with col_sum:
-                                    box_html = f'<div class="summary-box-container"><div class="summary-box-1"><div style="font-size:1.15rem; color:#666;">📅 {m_num}월 발생 일수</div><div style="font-size:3.5rem; font-weight:900;">{len(m_df)}<span style="font-size:1.5rem;">건</span></div></div><div class="summary-box-2"><div style="font-size:1.15rem; color:rgba(255,255,255,0.9);">💰 {m_num}월 총 연장시간 합계</div><div style="font-size:3.8rem; font-weight:900;">{m_total:g}<span style="font-size:1.5rem;">시간</span></div></div></div>'
-                                    st.markdown(box_html, unsafe_allow_html=True)
+                                # 🟢 [관리자 화면 처리]
+                                if is_admin_mode:
+                                    st.markdown(f"#### 📊 {selected_year}년 {m_num}월 전 직원 연장근무 합산표")
                                     
-                                    b_html = ""
-                                    for kw in time_cols:
-                                        if kw in ['조기출근', '점심근무', '연장시간', '휴일근무']:
-                                            badge = '<span style="display:block; font-size:0.8rem; font-weight:700; color:#004aad; background:#e0f2fe; border-radius:4px; padding:2px 5px; margin-bottom:5px;">1.5배 (150%)</span>'
-                                        elif kw in ['야간연장근무', '휴일연장근무']:
-                                            badge = '<span style="display:block; font-size:0.8rem; font-weight:700; color:#b45309; background:#fef3c7; border-radius:4px; padding:2px 5px; margin-bottom:5px;">2.0배 (200%)</span>'
-                                        elif kw == '휴일야간연장근무':
-                                            badge = '<span style="display:block; font-size:0.8rem; font-weight:700; color:#b91c1c; background:#fee2e2; border-radius:4px; padding:2px 5px; margin-bottom:5px;">2.5배 (250%)</span>'
-                                        else: badge = ''
+                                    group_cols = [c for c in ['부서', '소속', '이름', '성명'] if c in m_df.columns]
+                                    if not group_cols:
+                                        group_cols = ['이름'] if '이름' in m_df.columns else []
+                                        
+                                    if group_cols:
+                                        summary_df = m_df.groupby(group_cols)[time_cols].sum().reset_index()
+                                        summary_df['총 연장합계'] = summary_df[time_cols].sum(axis=1)
+                                        summary_df = summary_df.sort_values(by='총 연장합계', ascending=False)
+                                        
+                                        sum_row = {col: "" for col in summary_df.columns}
+                                        sum_row[group_cols[0]] = "🏢 전체 총합"
+                                        for col in time_cols + ['총 연장합계']:
+                                            sum_row[col] = summary_df[col].sum()
                                             
-                                        val = m_df[kw].fillna(0).sum()
-                                        b_html += f'<div style="background:#f8fafc; border:1px solid #e2e8f0; border-radius:8px; padding:12px; min-width:120px; text-align:center; display:flex; flex-direction:column; justify-content:center; align-items:center;">{badge}<div style="font-size:0.95rem; color:#64748b; font-weight:800;">{kw}</div><div style="font-size:1.4rem; font-weight:900; color:#1e293b; margin-top:3px;">{val:g}시간</div></div>'
-                                    st.markdown(f'<div style="font-size:1.1rem; font-weight:900; margin-bottom:12px; color:#475569;">📊 항목별 연장 상세</div><div style="display:flex; flex-wrap:wrap; gap:12px;">{b_html}</div>', unsafe_allow_html=True)
+                                        summary_df = pd.concat([summary_df, pd.DataFrame([sum_row])], ignore_index=True)
+                                        
+                                        for col in time_cols + ['총 연장합계']:
+                                            summary_df[col] = summary_df[col].apply(fmt_num)
+                                            
+                                        st.markdown(summary_df.fillna("").to_html(index=False, escape=False).replace('<table border="1" class="dataframe">', '<table class="center-table">'), unsafe_allow_html=True)
+                                        
+                                    else:
+                                        st.warning("데이터에 이름 컬럼이 없어서 요약할 수 없습니다.")
+                                
+                                # 🔵 [일반 사용자 화면 처리]
+                                else:
+                                    m_total = m_df[time_cols].fillna(0).sum().sum()
+                                    col_cal, col_sum = st.columns([1, 2.5])
+                                    with col_cal:
+                                        cal = calendar.monthcalendar(selected_year, m_num)
+                                        cal_html = f'<div class="cal-wrapper"><div class="cal-header">🗓️ {selected_year}년 {m_num}월</div><table class="cal-table"><tr><th>월</th><th>화</th><th>수</th><th>목</th><th>금</th><th class="cal-sat">토</th><th class="cal-sun">일</th></tr>'
+                                        for week in cal:
+                                            cal_html += "<tr>"
+                                            for j, day in enumerate(week):
+                                                if day == 0: cal_html += "<td></td>"
+                                                else:
+                                                    curr_date = datetime.date(selected_year, m_num, day)
+                                                    is_worked = curr_date in worked_dates
+                                                    is_holiday_cal = (j == 6 or curr_date in kr_holidays or (curr_date.month == 5 and curr_date.day == 11))
+                                                    classes = ["cal-sun"] if is_holiday_cal else (["cal-sat"] if j == 5 else [""])
+                                                    if is_worked: cal_html += f"<td><div class='cal-day cal-worked'>{day}</div></td>"
+                                                    else: cal_html += f"<td><div class='cal-day {' '.join(classes)}'>{day}</div></td>"
+                                            cal_html += "</tr>"
+                                        cal_html += '</table></div>'
+                                        st.markdown(cal_html, unsafe_allow_html=True)
+                                    
+                                    with col_sum:
+                                        box_html = f'<div class="summary-box-container"><div class="summary-box-1"><div style="font-size:1.15rem; color:#666;">📅 {m_num}월 발생 일수</div><div style="font-size:3.5rem; font-weight:900;">{len(m_df)}<span style="font-size:1.5rem;">건</span></div></div><div class="summary-box-2"><div style="font-size:1.15rem; color:rgba(255,255,255,0.9);">💰 {m_num}월 총 연장시간 합계</div><div style="font-size:3.8rem; font-weight:900;">{m_total:g}<span style="font-size:1.5rem;">시간</span></div></div></div>'
+                                        st.markdown(box_html, unsafe_allow_html=True)
+                                        
+                                        b_html = ""
+                                        for kw in time_cols:
+                                            if kw in ['조기출근', '점심근무', '연장시간', '휴일근무']:
+                                                badge = '<span style="display:block; font-size:0.8rem; font-weight:700; color:#004aad; background:#e0f2fe; border-radius:4px; padding:2px 5px; margin-bottom:5px;">1.5배 (150%)</span>'
+                                            elif kw in ['야간연장근무', '휴일연장근무']:
+                                                badge = '<span style="display:block; font-size:0.8rem; font-weight:700; color:#b45309; background:#fef3c7; border-radius:4px; padding:2px 5px; margin-bottom:5px;">2.0배 (200%)</span>'
+                                            elif kw == '휴일야간연장근무':
+                                                badge = '<span style="display:block; font-size:0.8rem; font-weight:700; color:#b91c1c; background:#fee2e2; border-radius:4px; padding:2px 5px; margin-bottom:5px;">2.5배 (250%)</span>'
+                                            else: badge = ''
+                                                
+                                            val = m_df[kw].fillna(0).sum()
+                                            b_html += f'<div style="background:#f8fafc; border:1px solid #e2e8f0; border-radius:8px; padding:12px; min-width:120px; text-align:center; display:flex; flex-direction:column; justify-content:center; align-items:center;">{badge}<div style="font-size:0.95rem; color:#64748b; font-weight:800;">{kw}</div><div style="font-size:1.4rem; font-weight:900; color:#1e293b; margin-top:3px;">{val:g}시간</div></div>'
+                                        st.markdown(f'<div style="font-size:1.1rem; font-weight:900; margin-bottom:12px; color:#475569;">📊 항목별 연장 상세</div><div style="display:flex; flex-wrap:wrap; gap:12px;">{b_html}</div>', unsafe_allow_html=True)
 
-                                st.markdown("<br>", unsafe_allow_html=True)
-                                
-                                display_cols = []
-                                for bc in ['이름', '성명', '일자', '근무일자', '시작시간', '종료시간']:
-                                    c = next((col for col in m_df.columns if bc == str(col).strip()), None)
-                                    if c and c not in display_cols: 
-                                        display_cols.append(c)
-                                        
-                                for c in time_cols:
-                                    if c not in display_cols:
-                                        display_cols.append(c)
-                                        
-                                f_df = m_df[display_cols].copy()
-                                f_df[date_col] = m_df.apply(lambda r: f"{r[date_col].strftime('%Y-%m-%d')}" , axis=1)
-                                f_df.insert(0, '구분', m_df['휴일여부'].apply(lambda is_holiday: '휴일근무' if is_holiday else '평일근무'))
-                                f_df.insert(0, '순번', range(1, len(f_df) + 1))
-                                
-                                sum_row = {col: "" for col in f_df.columns}
-                                sum_row['순번'], sum_row['구분'] = "합계", f"{m_num}월 총합"
-                                for col in time_cols: sum_row[col] = f_df[col].fillna(0).sum()
-                                f_df = pd.concat([f_df, pd.DataFrame([sum_row])], ignore_index=True)
-                                
-                                for col in f_df.columns:
-                                    if col in time_cols: f_df[col] = f_df[col].apply(fmt_num)
-                                    elif '시간' in str(col): f_df[col] = f_df[col].apply(fmt_time)
-                                st.markdown(f_df.fillna("").to_html(index=False, escape=False).replace('<table border="1" class="dataframe">', '<table class="center-table">'), unsafe_allow_html=True)
+                                    st.markdown("<br>", unsafe_allow_html=True)
+                                    
+                                    display_cols = []
+                                    for bc in ['이름', '성명', '일자', '근무일자', '시작시간', '종료시간']:
+                                        c = next((col for col in m_df.columns if bc == str(col).strip()), None)
+                                        if c and c not in display_cols: 
+                                            display_cols.append(c)
+                                            
+                                    for c in time_cols:
+                                        if c not in display_cols:
+                                            display_cols.append(c)
+                                            
+                                    f_df = m_df[display_cols].copy()
+                                    f_df[date_col] = m_df.apply(lambda r: f"{r[date_col].strftime('%Y-%m-%d')}" , axis=1)
+                                    f_df.insert(0, '구분', m_df['휴일여부'].apply(lambda is_holiday: '휴일근무' if is_holiday else '평일근무'))
+                                    f_df.insert(0, '순번', range(1, len(f_df) + 1))
+                                    
+                                    sum_row = {col: "" for col in f_df.columns}
+                                    sum_row['순번'], sum_row['구분'] = "합계", f"{m_num}월 총합"
+                                    for col in time_cols: sum_row[col] = f_df[col].fillna(0).sum()
+                                    f_df = pd.concat([f_df, pd.DataFrame([sum_row])], ignore_index=True)
+                                    
+                                    for col in f_df.columns:
+                                        if col in time_cols: f_df[col] = f_df[col].apply(fmt_num)
+                                        elif '시간' in str(col): f_df[col] = f_df[col].apply(fmt_time)
+                                    st.markdown(f_df.fillna("").to_html(index=False, escape=False).replace('<table border="1" class="dataframe">', '<table class="center-table">'), unsafe_allow_html=True)

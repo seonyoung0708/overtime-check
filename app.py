@@ -320,7 +320,8 @@ else:
                     year_data = user_data[user_data['년도'] == selected_year].copy()
                     
                     months_list = sorted([int(m) for m in year_data['월'].unique() if int(m) in [10, 11]])
-                    display_tabs = list(months_list) + ["전체"]
+                    # 직원 개인 조회에는 연간 총합 탭을 숨기고, 관리자 화면에만 전체 탭을 표시합니다.
+                    display_tabs = list(months_list) + (["전체"] if is_admin_mode else [])
                     
                     if not months_list:
                         st.info("해당 년도의 데이터가 없습니다.")

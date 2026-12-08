@@ -107,11 +107,12 @@ kr_holidays = holidays.KR()
 excel_files = [f for f in os.listdir('.') if f.endswith('.xlsx') and not f.startswith('~')]
 FILE_NAME = excel_files[0] if excel_files else None
 
-# 파일 이름에서 2026 등 기준 연도를 찾아서 설정 (유령 날짜 방지용)
+# 파일 이름에서 기준 연도 추출 (없으면 2026 기본값)
 DEFAULT_YEAR = 2026
 if FILE_NAME:
     year_match = re.search(r'(20\d{2})', FILE_NAME)
-    if year_match: DEFAULT_YEAR = int(year_match.group(1))
+    if year_match:
+        DEFAULT_YEAR = int(year_match.group(1))
 
 @st.cache_data(ttl=60)
 def load_data(file_path):
@@ -120,14 +121,13 @@ def load_data(file_path):
         all_sheets = pd.read_excel(file_path, sheet_name=None, header=None)
         combined_df = pd.DataFrame()
         for sheet_name, temp_df in all_sheets.items():
-            
-            # 💡 [방어벽 1] "(시간)" 이라고 적힌 요약 시트는 분석에서 무조건 제외 (중복 합산 방지)
+            # 💡 [방어벽 1] 요약 시트 무시 (중복 2배 뻥튀기 방지)
             if "(시간)" in str(sheet_name): 
                 continue
                 
             if temp_df.empty: continue
             header_row = -1
-            for i in range(min(20, len(temp_df))):
+            for i in range(min(40, len(temp_df))):
                 row_text = "".join([str(v) for v in temp_df.iloc[i].values if pd.notna(v)])
                 if any(k in row_text for k in ["이름", "성명", "생년월일"]):
                     header_row = i
@@ -137,8 +137,7 @@ def load_data(file_path):
                 df_part = pd.read_excel(file_path, sheet_name=sheet_name, header=header_row)
                 df_part.columns = [str(c).replace(" ", "").replace("\n", "").strip() for c in df_part.columns]
                 
-                # 💡 [방어벽 2] 빈칸을 윗줄로 덮어쓰기(ffill) 하기 전에, 무조건 '합계' 줄부터 찾아내서 박살내기!!
-                # 그래야 엑셀 맨 밑의 22.5시간이 김윤영 님 데이터로 둔갑해서 뻥튀기되지 않습니다.
+                # 💡 [방어벽 2] 빈칸 덮어쓰기 전, 엑셀 맨 아래 "합계/소계" 줄 무조건 박살내기! (29번 줄 둔갑 방지)
                 front_cols = df_part.columns[:10]
                 mask_sum = df_part[front_cols].astype(str).apply(lambda x: x.str.contains('합계|소계|총합', na=False)).any(axis=1)
                 df_part = df_part[~mask_sum]
@@ -168,6 +167,11 @@ def load_data(file_path):
                 
         if combined_df.empty: return None
         
+        # 💡 [방어벽 3] 똑같은 줄이 또 들어오면 하나 삭제 (중복 뻥튀기 2중 차단)
+        dup_cols = [c for c in ['이름', '성명', '일자', '날짜', '근무일자', '시작시간', '종료시간', '조기출근', '점심근무', '연장시간'] if c in combined_df.columns]
+        if dup_cols:
+            combined_df = combined_df.drop_duplicates(subset=dup_cols)
+
         def clean_h(val):
             if pd.isna(val): return val
             s = str(val).strip().lower()
@@ -237,7 +241,7 @@ else:
                 if not date_col and 'Unnamed: 4' in user_data.columns: date_col = 'Unnamed: 4'
                 
                 if date_col:
-                    # 💡 [방어벽 3] 11/2 처럼 연도가 없는 날짜에 2026년을 강제로 붙여서 유령 연도 생성 방지
+                    # 💡 [방어벽 4] 11/2 처럼 연도가 없는 날짜에 2026년을 강제로 붙여서 유령 연도(1년 달력) 싹둑 자르기!
                     def clean_date_val(d):
                         if pd.isna(d): return d
                         if isinstance(d, (datetime.date, datetime.datetime, pd.Timestamp)): return d
@@ -298,7 +302,7 @@ else:
                                 m_df = year_data[year_data['월'] == m_num].copy()
                                 worked_dates = m_df[date_col].dt.date.unique().tolist()
                                 
-                                # 💡 원본 100%: 10월도 정상적으로 나오게 하는 뺄셈(차감) 로직 절대 건드리지 않음
+                                # 💡 [원상복구 완벽] 10월 정상 계산을 위한 뺄셈(차감) 로직 100% 절대 사수
                                 for idx in m_df.index:
                                     is_holiday_now = m_df.at[idx, '휴일여부']
                                     

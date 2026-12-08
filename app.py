@@ -23,7 +23,7 @@ st.set_page_config(
 )
 
 APP_TITLE = "코스맥스펫(주) 개인별 연장근무 상세 조회"
-ADMIN_PASSWORD = os.getenv("ADMIN_PASSWORD", "1234")
+ADMIN_PASSWORD = os.getenv("ADMIN_PASSWORD", "0032")
 
 # 엑셀 원본의 실제 열 이름(줄바꿈/공백 차이는 아래에서 정규화합니다)
 TIME_COLUMNS = [

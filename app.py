@@ -99,7 +99,6 @@ st.markdown("""
             </tr>
         </tbody>
     </table>
-    <p style="margin-top: 12px; font-size: 0.95rem; color: #64748b; font-weight: 600;">※ 휴일근로는 8시간을 초과하면 '휴일+연장'이 중복되어 200%가 적용됩니다.</p>
 </div>
 """, unsafe_allow_html=True)
 
@@ -108,6 +107,13 @@ kr_holidays = holidays.KR()
 excel_files = [f for f in os.listdir('.') if f.endswith('.xlsx') and not f.startswith('~')]
 FILE_NAME = excel_files[0] if excel_files else None
 
+# 파일 이름에서 기준 연도 추출 (유령 날짜 방지용)
+DEFAULT_YEAR = 2026
+if FILE_NAME:
+    year_match = re.search(r'(20\d{2})', FILE_NAME)
+    if year_match:
+        DEFAULT_YEAR = int(year_match.group(1))
+
 @st.cache_data(ttl=60)
 def load_data(file_path):
     if not file_path or not os.path.exists(file_path): return None
@@ -115,9 +121,14 @@ def load_data(file_path):
         all_sheets = pd.read_excel(file_path, sheet_name=None, header=None)
         combined_df = pd.DataFrame()
         for sheet_name, temp_df in all_sheets.items():
+            
+            # 💡 [핵심 해결 1] "(시간)" 요약 시트는 무조건 건너뜀 -> 중복 2배 합산 완벽 방지!
+            if "(시간)" in str(sheet_name):
+                continue
+                
             if temp_df.empty: continue
             header_row = -1
-            for i in range(min(20, len(temp_df))):
+            for i in range(min(60, len(temp_df))):
                 row_text = "".join([str(v) for v in temp_df.iloc[i].values if pd.notna(v)])
                 if any(k in row_text for k in ["이름", "성명", "생년월일"]):
                     header_row = i
@@ -150,27 +161,31 @@ def load_data(file_path):
                 # 합계 줄 제거 (안전망)
                 check_cols = [c for c in df_part.columns if any(k in c for k in ['이름','성명','구분','일자','날짜','근무일자'])]
                 if check_cols:
-                    mask_sum_any = df_part[check_cols].astype(str).apply(lambda x: x.str.contains('합계|소계|총', na=False)).any(axis=1)
+                    mask_sum_any = df_part[check_cols].astype(str).apply(lambda x: x.str.contains('합계|소계|총합', na=False)).any(axis=1)
                 else:
-                    mask_sum_any = df_part.astype(str).apply(lambda x: x.str.contains('합계|소계|총', na=False)).any(axis=1)
+                    mask_sum_any = df_part.astype(str).apply(lambda x: x.str.contains('합계|소계|총합', na=False)).any(axis=1)
                 
                 df_part = df_part[~mask_sum_any]
-                
-                # 기존 원본 로직 유지
-                old_ffill_cols = [c for c in df_part.columns if any(k in c for k in ['이름', '성명', '부서', '소속', '생년월일', '구분', '일자', '날짜', '근무일자'])]
-                for c in old_ffill_cols: df_part[c] = df_part[c].ffill()
                 
                 combined_df = pd.concat([combined_df, df_part], ignore_index=True)
                 
         if combined_df.empty: return None
+        
+        # 💡 [핵심 해결 2] 중복 뻥튀기 원천 차단 (완전 똑같은 줄은 삭제)
+        dup_subset = [c for c in ['이름', '성명', '일자', '날짜', '근무일자', '시작시간', '종료시간', '조기출근', '점심근무', '연장시간'] if c in combined_df.columns]
+        if dup_subset:
+            combined_df = combined_df.drop_duplicates(subset=dup_subset)
+            
         def clean_h(val):
             if pd.isna(val): return val
             s = str(val).strip().lower()
             return float(s.replace('h', '').strip()) if s.endswith('h') else val
+            
         for c in combined_df.columns:
             if any(k in c for k in ['시간', '근무', '출근', '연장']):
                 combined_df[c] = combined_df[c].apply(clean_h)
                 combined_df[c] = pd.to_numeric(combined_df[c], errors='coerce')
+                
         if '생년월일' in combined_df.columns:
             def fmt_birth(x):
                 if isinstance(x, datetime.datetime): return x.strftime('%y%m%d')
@@ -228,22 +243,20 @@ else:
                 if not date_col and 'Unnamed: 4' in user_data.columns: date_col = 'Unnamed: 4'
                 if date_col:
                     
-                    # 💡 핵심 방어벽: '11/2'에 2026년을 강제로 붙여서 유령 날짜 없애기!
+                    # 💡 핵심 3: 연도가 없는 "11-2" 같은 글자에 무조건 연도를 붙여서 유령 날짜 없애기!
                     def clean_date_val(d):
                         if pd.isna(d): return d
                         if isinstance(d, (datetime.date, datetime.datetime, pd.Timestamp)): return d
                         s = str(d).strip()
-                        s = re.sub(r'$.*?$', '', s) # (월) 제거
-                        s = re.sub(r'$.*?$', '', s) # [월] 제거
-                        s = re.sub(r'[^0-9\-\./]', '', s) # 특수문자 제거
+                        s = re.sub(r'$.*?$', '', s) 
+                        s = re.sub(r'$.*?$', '', s) 
+                        s = re.sub(r'[^0-9\-\./]', '', s) 
                         s = s.replace('.', '-').replace('/', '-').strip()
                         
                         parts = s.split('-')
                         if len(parts) == 2 and parts[0] and parts[1]:
-                            # "11-2" -> "2026-11-02"
-                            s = f"2026-{parts[0].zfill(2)}-{parts[1].zfill(2)}"
+                            s = f"{DEFAULT_YEAR}-{parts[0].zfill(2)}-{parts[1].zfill(2)}"
                         elif len(parts) == 3 and len(parts[0]) == 2:
-                            # "26-11-02" -> "2026-11-02"
                             s = f"20{parts[0]}-{parts[1].zfill(2)}-{parts[2].zfill(2)}"
                         return s
                         
@@ -252,7 +265,7 @@ else:
                     user_data['_parsed_date'] = pd.to_datetime(user_data[date_col], errors='coerce', dayfirst=False)
                     user_data = user_data[user_data['_parsed_date'].notna()].copy()
                     
-                    # 💡 안전장치: '1년', '1900년' 등 유령 연도는 아예 쳐내기
+                    # 💡 안전장치: '1년', '1900년' 등 유령 연도는 아예 자르기
                     user_data = user_data[user_data['_parsed_date'].dt.year > 2000]
                     
                     user_data[date_col] = user_data['_parsed_date']

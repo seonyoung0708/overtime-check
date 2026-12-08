@@ -106,8 +106,7 @@ st.markdown("""
 
 # 5. 데이터 로드 및 초기 설정
 kr_holidays = holidays.KR()
-# 💡 파일명 제약 해제: 폴더 안의 모든 엑셀 파일을 가져옵니다. (숨겨진 파일은 제외)
-excel_files = [f for f in os.listdir('.') if f.endswith('.xlsx') and not f.startswith('~')]
+excel_files = [f for f in os.listdir('.') if f.endswith('.xlsx') and not f.startswith('~') and '(시간)' not in f]
 
 @st.cache_data(ttl=60)
 def load_data(file_paths):
@@ -115,7 +114,6 @@ def load_data(file_paths):
     combined_df = pd.DataFrame()
     
     for file_path in file_paths:
-        # 혹시 날짜를 '1'처럼 대충 적었을 때를 대비해 파일 이름에서 연/월을 미리 추출!
         default_year, default_month = 2026, 1
         y_m = re.search(r'(20\d{2})', file_path)
         if y_m: default_year = int(y_m.group(1))
@@ -125,14 +123,13 @@ def load_data(file_paths):
         try:
             all_sheets = pd.read_excel(file_path, sheet_name=None, header=None)
             for sheet_name, temp_df in all_sheets.items():
-                # 💡 요약 시트 무시
                 if "(시간)" in str(sheet_name): continue
+                    
                 if temp_df.empty: continue
-                
                 header_row = -1
                 for i in range(min(40, len(temp_df))):
                     row_text = "".join([str(v) for v in temp_df.iloc[i].values if pd.notna(v)])
-                    if any(k in row_text for k in ["이름", "성명", "생년월일", "사번", "사원명"]):
+                    if any(k in row_text for k in ["이름", "성명", "생년월일", "사원명", "직원명", "일자", "날짜", "근무일자", "연장시간", "휴일근무"]):
                         header_row = i
                         break
                 
@@ -140,7 +137,6 @@ def load_data(file_paths):
                     df_part = pd.read_excel(file_path, sheet_name=sheet_name, header=header_row)
                     df_part.columns = [str(c).replace(" ", "").replace("\n", "").strip() for c in df_part.columns]
                     
-                    # 💡 합계 줄 완벽 삭제 (뻥튀기 방어)
                     front_cols = df_part.columns[:10]
                     mask_sum = df_part[front_cols].astype(str).apply(lambda x: x.str.contains('합계|소계|총합', na=False)).any(axis=1)
                     df_part = df_part[~mask_sum]
@@ -151,19 +147,17 @@ def load_data(file_paths):
                     ffill_cols = [c for c in df_part.columns if any(k in c for k in ['이름', '성명', '부서', '소속', '사번', '생년월일', '구분', '일자', '날짜', '근무일자'])]
                     for c in ffill_cols: 
                         df_part[c] = df_part[c].ffill()
-                        # 동명이인, 부서 등 띄어쓰기 전부 제거하여 통합!
                         if any(k in str(c) for k in ['이름', '성명', '부서', '소속', '사번']):
                             df_part[c] = df_part[c].astype(str).str.replace(" ", "").replace("nan", np.nan)
 
-                    # 💡 중복된 총합 항목('총연장시간' 등)은 빼고 오직 순수 입력값 컬럼만 병합합니다.
                     merge_map = {
                         '조기출근': ['조기출근', '조기시간', '조기근무', '조기'],
-                        '점심근무': ['점심근무', '점심시간', '중식근무', '점심', '중식'],
-                        '연장시간': ['연장시간', '연장근무', '순수연장', '평일연장', '초과근무'],
+                        '점심근무': ['점심근무', '점심시간', '중식근무', '점심', '중식', '휴게근무'],
+                        '연장시간': ['연장시간', '연장근무', '총연장시간', '평일연장', '초과근무', '연장'],
                         '야간연장근무': ['야간연장근무', '야간근무', '야간시간', '야간', '심야근무'],
-                        '휴일근무': ['휴일근무', '휴일시간', '주말근무', '특근'],
-                        '휴일연장근무': ['휴일연장근무', '휴일연장시간', '주말연장', '특근연장'],
-                        '휴일야간연장근무': ['휴일야간연장근무', '휴일야간근무', '주말야간', '특근야간']
+                        '휴일근무': ['휴일근무', '총휴일근무', '휴일시간', '주말근무', '특근', '휴일', '주말'],
+                        '휴일연장근무': ['휴일연장근무', '총휴일연장근무', '휴일연장시간', '주말연장', '특근연장'],
+                        '휴일야간연장근무': ['휴일야간연장근무', '휴일야간근무', '휴일야간', '주말야간', '특근야간']
                     }
                     for target, variants in merge_map.items():
                         present = [c for c in df_part.columns if c in variants]
@@ -179,9 +173,6 @@ def load_data(file_paths):
             continue
             
     if combined_df.empty: return None
-    
-    # 똑같은 중복 등록 방어
-    combined_df = combined_df.drop_duplicates()
     
     def clean_h(val):
         if pd.isna(val): return val
@@ -200,12 +191,8 @@ def load_data(file_paths):
             s = str(x).split(' ')[0].replace('-', '').replace('.', '').replace('/', '').strip()
             return s[2:] if len(s) == 8 else (s[-6:] if len(s) >= 6 else s.replace('.0','').zfill(6))
         combined_df['생년월일_검색용'] = combined_df['생년월일'].apply(fmt_birth)
-        
-    # 💡 엑셀 원본 정렬 순서 보존용 데이터
-    combined_df['_excel_order'] = range(len(combined_df))
     return combined_df
 
-# 데이터 로드
 df = load_data(excel_files)
 
 if df is None:
@@ -239,7 +226,6 @@ else:
             search_name = input_name.replace(" ", "")
             search_birth = input_birth.replace(" ", "")
             
-            # 관리자 모드 숨김 기능
             is_admin_mode = (search_name in ["관리자", "전체", "admin"] and search_birth == "0032")
             
             if is_admin_mode:
@@ -270,6 +256,7 @@ else:
                         default_mo = row.get('_default_month', 1)
                         if pd.isna(d): return d
                         if isinstance(d, (datetime.date, datetime.datetime, pd.Timestamp)): return d
+                        
                         s = str(d).strip()
                         if ' ' in s: s = s.split(' ')[0]
                         s = re.sub(r'$.*?$', '', s) 
@@ -290,7 +277,6 @@ else:
                     user_data[date_col] = user_data.apply(clean_date_val, axis=1)
                     user_data['_parsed_date'] = pd.to_datetime(user_data[date_col], errors='coerce', dayfirst=False)
                     
-                    # 파싱 실패한 날짜도 파일 이름을 기준으로 연/월 강제 부여하여 절대 삭제하지 않음!
                     invalid_dates = user_data['_parsed_date'].isna() | (user_data['_parsed_date'].dt.year <= 2000)
                     user_data.loc[invalid_dates, '년도'] = user_data.loc[invalid_dates, '_default_year']
                     user_data.loc[invalid_dates, '월'] = user_data.loc[invalid_dates, '_default_month']
@@ -305,7 +291,9 @@ else:
                     )
                     
                     user_data.drop(columns=['_default_year', '_default_month'], inplace=True, errors='ignore')
-                    user_data = user_data.sort_values(by=date_col)
+                    
+                    # 💡 [에러 해결!] 글자와 날짜가 섞여서 에러가 났던 부분을 안전한 _parsed_date 기준으로 정렬하게 수정했습니다.
+                    user_data = user_data.sort_values(by='_parsed_date', na_position='first')
                     
                     years = sorted(user_data['년도'].unique(), reverse=True)
                     
@@ -318,8 +306,6 @@ else:
                     year_data = user_data[user_data['년도'] == selected_year].copy()
                     
                     months_list = sorted(year_data['월'].unique())
-                    
-                    # 💡 [핵심 UX 개선] 관리자 모드일 경우 '전체' 탭을 맨 처음으로 보내서 788시간을 무조건 먼저 보게 만듦!
                     display_tabs = ["전체"] + list(months_list) if is_admin_mode else list(months_list)
                     
                     if not months_list:
@@ -353,23 +339,12 @@ else:
                                     
                                 worked_dates = m_df.loc[m_df['_parsed_date'].notna(), '_parsed_date'].dt.date.unique().tolist()
                                 
-                                # 💡 엑셀 입력 오류 뻥튀기 방어 (수치는 절대 빼거나 건드리지 않고 반대 항목만 차단!)
-                                for idx in m_df.index:
-                                    is_holiday_now = m_df.at[idx, '휴일여부']
-                                    if is_holiday_now:
-                                        if '조기출근' in m_df.columns: m_df.at[idx, '조기출근'] = None
-                                        if '점심근무' in m_df.columns: m_df.at[idx, '점심근무'] = None
-                                        if '연장시간' in m_df.columns: m_df.at[idx, '연장시간'] = None
-                                        if '야간연장근무' in m_df.columns: m_df.at[idx, '야간연장근무'] = None
-                                    else:
-                                        if '휴일근무' in m_df.columns: m_df.at[idx, '휴일근무'] = None
-                                        if '휴일연장근무' in m_df.columns: m_df.at[idx, '휴일연장근무'] = None
-                                        if '휴일야간연장근무' in m_df.columns: m_df.at[idx, '휴일야간연장근무'] = None
+                                # 모든 파이썬 차감(빼기) 로직 100% 완전 소각! 오직 엑셀 원본 숫자만 더합니다.
 
                                 keywords = ['조기출근', '점심근무', '연장시간', '야간연장근무', '휴일근무', '휴일연장근무', '휴일야간연장근무']
                                 time_cols = list(dict.fromkeys([kw for kw in keywords if kw in m_df.columns]))
                                 
-                                # 🟢 [관리자 화면 처리] - 사번 순서 복원 및 완벽한 합계
+                                # 🟢 [관리자 화면 처리] - 사번 및 엑셀 원본 순서대로 정렬!
                                 if is_admin_mode:
                                     st.markdown(f"#### 📊 {month_label} 전 직원 연장근무 합산표")
                                     
@@ -380,13 +355,14 @@ else:
                                         for g_col in group_cols:
                                             m_df[g_col] = m_df[g_col].astype(str).str.replace(" ", "")
                                         
+                                        m_df['_excel_order'] = range(len(m_df))
+                                            
                                         agg_dict = {col: 'sum' for col in time_cols}
-                                        agg_dict['_excel_order'] = 'min' # 엑셀 고유 정렬 순서 보존
+                                        agg_dict['_excel_order'] = 'min' 
                                         
                                         summary_df = m_df.groupby(group_cols).agg(agg_dict).reset_index()
                                         summary_df['총 연장합계'] = summary_df[time_cols].sum(axis=1)
                                         
-                                        # 💡 사번순 정렬 완벽 복원 (사번 없으면 원래 엑셀 위아래 순서대로)
                                         사번_col = next((c for c in summary_df.columns if '사번' in c), None)
                                         if 사번_col:
                                             summary_df['_사번_num'] = pd.to_numeric(summary_df[사번_col], errors='coerce')
@@ -397,7 +373,7 @@ else:
                                             
                                         summary_df.drop(columns=['_excel_order'], inplace=True)
                                         
-                                        # 대망의 전체 총합 (788시간)
+                                        # 788시간을 표시해줄 전체 총합!
                                         sum_row = {col: "" for col in summary_df.columns}
                                         sum_row[group_cols[-1]] = "🏢 전체 총합"
                                         for col in time_cols + ['총 연장합계']:
@@ -466,7 +442,6 @@ else:
                                             display_cols.append(c)
                                             
                                     f_df = m_df[display_cols].copy()
-                                    # 날짜 형식을 에러 없이 표시
                                     f_df[date_col] = m_df.apply(lambda r: r['_parsed_date'].strftime('%Y-%m-%d') if pd.notna(r.get('_parsed_date')) else str(r[date_col]), axis=1)
                                     f_df.insert(0, '구분', m_df['휴일여부'].apply(lambda is_holiday: '휴일근무' if is_holiday else '평일근무'))
                                     f_df.insert(0, '순번', range(1, len(f_df) + 1))

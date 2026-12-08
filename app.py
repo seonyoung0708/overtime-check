@@ -147,6 +147,8 @@ def load_data(file_paths):
                     ffill_cols = [c for c in df_part.columns if any(k in c for k in ['이름', '성명', '부서', '소속', '생년월일', '구분', '일자', '날짜', '근무일자'])]
                     for c in ffill_cols: 
                         df_part[c] = df_part[c].ffill()
+                        if any(k in str(c) for k in ['이름', '성명', '부서', '소속']):
+                            df_part[c] = df_part[c].astype(str).str.replace(" ", "").replace("nan", np.nan)
 
                     merge_map = {
                         '연장시간': ['연장시간', '연장근무', '총연장시간', '총연장시간(일)'],
@@ -167,8 +169,6 @@ def load_data(file_paths):
             
     if combined_df.empty: return None
     
-    combined_df = combined_df.drop_duplicates()
-    
     def clean_h(val):
         if pd.isna(val): return val
         s = str(val).strip().lower()
@@ -188,6 +188,7 @@ def load_data(file_paths):
         combined_df['생년월일_검색용'] = combined_df['생년월일'].apply(fmt_birth)
     return combined_df
 
+# 데이터 로드
 df = load_data(excel_files)
 
 if df is None:
@@ -203,7 +204,7 @@ else:
     with col_login:
         with st.form("login_form"):
             c1, c2 = st.columns(2)
-            # 💡 [문구 제거] 관리자 관련 힌트를 완전히 삭제하여 깔끔한 로그인 창 유지
+            # 💡 [문구 제거 완료] 이제 화면에는 괄호 안의 관리자 힌트가 절대 표시되지 않습니다!
             input_name = c1.text_input("👤 이름", value=s_name)
             input_birth = c2.text_input("🔒 생년월일(6자리)", value=s_birth, type="password")
             remember_me = st.checkbox("💾 내 정보 계속 기억하기", value=True if s_name else False)
@@ -222,7 +223,7 @@ else:
             search_name = input_name.replace(" ", "")
             search_birth = input_birth.replace(" ", "")
             
-            # 💡 관리자 접속을 위한 숨겨진 키 (안내 문구만 지워지고 기능은 정상 작동)
+            # 관리자 모드 백도어 (화면에는 안 보이지만 입력하면 작동)
             is_admin_mode = (search_name in ["관리자", "전체", "admin"] and search_birth == "0032")
             
             if is_admin_mode:
@@ -323,43 +324,9 @@ else:
                                     
                                 worked_dates = m_df[date_col].dt.date.unique().tolist()
                                 
-                                for idx in m_df.index:
-                                    is_holiday_now = m_df.at[idx, '휴일여부']
-                                    
-                                    if is_holiday_now and '연장시간' in m_df.columns:
-                                        m_df.at[idx, '연장시간'] = None
-                                        
-                                    if not is_holiday_now and '연장시간' in m_df.columns:
-                                        ot = pd.to_numeric(m_df.at[idx, '연장시간'], errors='coerce')
-                                        e_val = pd.to_numeric(m_df.at[idx, '조기출근'], errors='coerce') if '조기출근' in m_df.columns else 0
-                                        l_val = pd.to_numeric(m_df.at[idx, '점심근무'], errors='coerce') if '점심근무' in m_df.columns else 0
-                                        n_val = pd.to_numeric(m_df.at[idx, '야간연장근무'], errors='coerce') if '야간연장근무' in m_df.columns else 0
-                                        
-                                        e_val = e_val if pd.notna(e_val) else 0
-                                        l_val = l_val if pd.notna(l_val) else 0
-                                        n_val = n_val if pd.notna(n_val) else 0
-                                        
-                                        if pd.notna(ot):
-                                            calc_ot = ot - (e_val + l_val + n_val)
-                                            if calc_ot <= 0.001:
-                                                m_df.at[idx, '연장시간'] = None
-                                            else:
-                                                m_df.at[idx, '연장시간'] = round(calc_ot, 2)
-                                                
-                                    if '휴일연장근무' in m_df.columns and '휴일야간연장근무' in m_df.columns:
-                                        h_ot = pd.to_numeric(m_df.at[idx, '휴일연장근무'], errors='coerce')
-                                        h_not = pd.to_numeric(m_df.at[idx, '휴일야간연장근무'], errors='coerce')
-                                        if pd.notna(h_ot) and pd.notna(h_not) and h_not > 0:
-                                            calc_h_ot = h_ot - h_not
-                                            if calc_h_ot <= 0.001:
-                                                m_df.at[idx, '휴일연장근무'] = None
-                                            else:
-                                                m_df.at[idx, '휴일연장근무'] = round(calc_h_ot, 2)
-
                                 keywords = ['조기출근', '점심근무', '연장시간', '야간연장근무', '휴일근무', '휴일연장근무', '휴일야간연장근무']
                                 time_cols = list(dict.fromkeys([kw for kw in keywords if kw in m_df.columns]))
                                 
-                                # 🟢 [관리자 화면 처리]
                                 if is_admin_mode:
                                     st.markdown(f"#### 📊 {month_label} 전 직원 연장근무 합산표")
                                     
@@ -368,13 +335,11 @@ else:
                                         group_cols = ['이름'] if '이름' in m_df.columns else []
                                         
                                     if group_cols:
-                                        # 그룹화 전 이름에서 모든 띄어쓰기를 없애어 동일인물로 묶어줍니다
                                         for g_col in group_cols:
                                             m_df[g_col] = m_df[g_col].astype(str).str.replace(" ", "")
                                             
                                         summary_df = m_df.groupby(group_cols)[time_cols].sum().reset_index()
                                         summary_df['총 연장합계'] = summary_df[time_cols].sum(axis=1)
-                                        
                                         summary_df = summary_df.sort_values(by='총 연장합계', ascending=False)
                                         
                                         sum_row = {col: "" for col in summary_df.columns}
@@ -392,30 +357,32 @@ else:
                                     else:
                                         st.warning("데이터에 이름 컬럼이 없어서 요약할 수 없습니다.")
                                 
-                                # 🔵 [일반 사용자 화면 처리]
                                 else:
                                     m_total = m_df[time_cols].fillna(0).sum().sum()
                                     col_cal, col_sum = st.columns([1, 2.5])
                                     with col_cal:
-                                        cal = calendar.monthcalendar(selected_year, m_num)
-                                        cal_html = f'<div class="cal-wrapper"><div class="cal-header">🗓️ {selected_year}년 {m_num}월</div><table class="cal-table"><tr><th>월</th><th>화</th><th>수</th><th>목</th><th>금</th><th class="cal-sat">토</th><th class="cal-sun">일</th></tr>'
-                                        for week in cal:
-                                            cal_html += "<tr>"
-                                            for j, day in enumerate(week):
-                                                if day == 0: cal_html += "<td></td>"
-                                                else:
-                                                    curr_date = datetime.date(selected_year, m_num, day)
-                                                    is_worked = curr_date in worked_dates
-                                                    is_holiday_cal = (j == 6 or curr_date in kr_holidays or (curr_date.month == 5 and curr_date.day == 11))
-                                                    classes = ["cal-sun"] if is_holiday_cal else (["cal-sat"] if j == 5 else [""])
-                                                    if is_worked: cal_html += f"<td><div class='cal-day cal-worked'>{day}</div></td>"
-                                                    else: cal_html += f"<td><div class='cal-day {' '.join(classes)}'>{day}</div></td>"
-                                            cal_html += "</tr>"
-                                        cal_html += '</table></div>'
-                                        st.markdown(cal_html, unsafe_allow_html=True)
+                                        if m_num == "전체":
+                                            st.markdown(f'<div class="cal-wrapper" style="text-align:center;"><div style="font-size:4rem; margin-bottom:10px;">📅</div><div class="cal-header" style="color:#004aad !important;">{selected_year}년<br>연간 누적 데이터</div></div>', unsafe_allow_html=True)
+                                        else:
+                                            cal = calendar.monthcalendar(selected_year, m_num)
+                                            cal_html = f'<div class="cal-wrapper"><div class="cal-header">🗓️ {selected_year}년 {m_num}월</div><table class="cal-table"><tr><th>월</th><th>화</th><th>수</th><th>목</th><th>금</th><th class="cal-sat">토</th><th class="cal-sun">일</th></tr>'
+                                            for week in cal:
+                                                cal_html += "<tr>"
+                                                for j, day in enumerate(week):
+                                                    if day == 0: cal_html += "<td></td>"
+                                                    else:
+                                                        curr_date = datetime.date(selected_year, m_num, day)
+                                                        is_worked = curr_date in worked_dates
+                                                        is_holiday_cal = (j == 6 or curr_date in kr_holidays or (curr_date.month == 5 and curr_date.day == 11))
+                                                        classes = ["cal-sun"] if is_holiday_cal else (["cal-sat"] if j == 5 else [""])
+                                                        if is_worked: cal_html += f"<td><div class='cal-day cal-worked'>{day}</div></td>"
+                                                        else: cal_html += f"<td><div class='cal-day {' '.join(classes)}'>{day}</div></td>"
+                                                cal_html += "</tr>"
+                                            cal_html += '</table></div>'
+                                            st.markdown(cal_html, unsafe_allow_html=True)
                                     
                                     with col_sum:
-                                        box_html = f'<div class="summary-box-container"><div class="summary-box-1"><div style="font-size:1.15rem; color:#666;">📅 {m_num}월 발생 일수</div><div style="font-size:3.5rem; font-weight:900;">{len(m_df)}<span style="font-size:1.5rem;">건</span></div></div><div class="summary-box-2"><div style="font-size:1.15rem; color:rgba(255,255,255,0.9);">💰 {m_num}월 총 연장시간 합계</div><div style="font-size:3.8rem; font-weight:900;">{m_total:g}<span style="font-size:1.5rem;">시간</span></div></div></div>'
+                                        box_html = f'<div class="summary-box-container"><div class="summary-box-1"><div style="font-size:1.15rem; color:#666;">📅 {month_label} 발생 일수</div><div style="font-size:3.5rem; font-weight:900;">{len(m_df)}<span style="font-size:1.5rem;">건</span></div></div><div class="summary-box-2"><div style="font-size:1.15rem; color:rgba(255,255,255,0.9);">💰 {month_label} 총 연장시간 합계</div><div style="font-size:3.8rem; font-weight:900;">{m_total:g}<span style="font-size:1.5rem;">시간</span></div></div></div>'
                                         st.markdown(box_html, unsafe_allow_html=True)
                                         
                                         b_html = ""
@@ -450,7 +417,7 @@ else:
                                     f_df.insert(0, '순번', range(1, len(f_df) + 1))
                                     
                                     sum_row = {col: "" for col in f_df.columns}
-                                    sum_row['순번'], sum_row['구분'] = "합계", f"{m_num}월 총합"
+                                    sum_row['순번'], sum_row['구분'] = "합계", f"{month_label} 총합"
                                     for col in time_cols: sum_row[col] = f_df[col].fillna(0).sum()
                                     f_df = pd.concat([f_df, pd.DataFrame([sum_row])], ignore_index=True)
                                     

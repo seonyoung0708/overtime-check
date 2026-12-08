@@ -137,6 +137,7 @@ def load_data(file_paths):
                     df_part = pd.read_excel(file_path, sheet_name=sheet_name, header=header_row)
                     df_part.columns = [str(c).replace(" ", "").replace("\n", "").strip() for c in df_part.columns]
                     
+                    # 수기 작성된 합계/소계 줄 제외
                     front_cols = df_part.columns[:10]
                     mask_sum = df_part[front_cols].astype(str).apply(lambda x: x.str.contains('합계|소계|총합', na=False)).any(axis=1)
                     df_part = df_part[~mask_sum]
@@ -150,6 +151,7 @@ def load_data(file_paths):
                         if any(k in str(c) for k in ['이름', '성명', '부서', '소속', '사번']):
                             df_part[c] = df_part[c].astype(str).str.replace(" ", "").replace("nan", np.nan)
 
+                    # 엑셀의 헤더와 코드의 변수명을 매핑 (데이터 값은 건드리지 않음)
                     merge_map = {
                         '조기출근': ['조기출근', '조기시간', '조기근무', '조기'],
                         '점심근무': ['점심근무', '점심시간', '중식근무', '점심', '중식', '휴게근무'],
@@ -174,8 +176,9 @@ def load_data(file_paths):
             
     if combined_df.empty: return None
     
-    combined_df = combined_df.drop_duplicates()
+    # 🚨 어떠한 데이터도 버리지 않습니다 (drop_duplicates 완전 삭제)
     
+    # 시간에 붙은 'h' 글자만 숫자로 바꿔줌
     def clean_h(val):
         if pd.isna(val): return val
         s = str(val).strip().lower()
@@ -194,10 +197,10 @@ def load_data(file_paths):
             return s[2:] if len(s) == 8 else (s[-6:] if len(s) >= 6 else s.replace('.0','').zfill(6))
         combined_df['생년월일_검색용'] = combined_df['생년월일'].apply(fmt_birth)
         
+    # 엑셀의 원래 정렬 순서 보존
     combined_df['_excel_order'] = range(len(combined_df))
     return combined_df
 
-# 데이터 로드
 df = load_data(excel_files)
 
 if df is None:
@@ -290,7 +293,7 @@ else:
                     user_data.loc[valid_dates, '년도'] = user_data.loc[valid_dates, '_parsed_date'].dt.year
                     user_data.loc[valid_dates, '월'] = user_data.loc[valid_dates, '_parsed_date'].dt.month
                     
-                    # 💡 [핵심 해결] 년도와 월을 강제로 정수(int)로 변환하여 소수점(.0) 제거 완벽 차단!
+                    # 💡 UI 상의 년도, 월 소수점 제거 (.0 표시 안 나오게 int 처리)
                     user_data['년도'] = user_data['년도'].fillna(2026).astype(int)
                     user_data['월'] = user_data['월'].fillna(1).astype(int)
                     
@@ -300,6 +303,8 @@ else:
                     )
                     
                     user_data.drop(columns=['_default_year', '_default_month'], inplace=True, errors='ignore')
+                    
+                    # 에러 없이 안전하게 정렬
                     user_data = user_data.sort_values(by='_parsed_date', na_position='first')
                     
                     years = sorted(user_data['년도'].unique(), reverse=True)
@@ -309,11 +314,9 @@ else:
                     else:
                         st.markdown("<hr style='margin:20px 0;'>", unsafe_allow_html=True)
                         
-                    # 💡 UI 상의 년도(2026.0 -> 2026) 표시 깔끔하게 수정
                     selected_year = st.radio("📅 조회할 년도를 선택하세요:", years, horizontal=True)
                     year_data = user_data[user_data['년도'] == selected_year].copy()
                     
-                    # 💡 UI 상의 월(10.0월 -> 10월) 표시 깔끔하게 수정
                     months_list = sorted(year_data['월'].unique())
                     display_tabs = ["전체"] + list(months_list) if is_admin_mode else list(months_list)
                     
@@ -348,25 +351,12 @@ else:
                                     
                                 worked_dates = m_df.loc[m_df['_parsed_date'].notna(), '_parsed_date'].dt.date.unique().tolist()
                                 
-                                for idx in m_df.index:
-                                    row_month = m_df.at[idx, '월']
-                                    if row_month == 10 and '연장시간' in m_df.columns:
-                                        ot_total = pd.to_numeric(m_df.at[idx, '연장시간'], errors='coerce')
-                                        if pd.notna(ot_total):
-                                            other_sum = 0
-                                            for c in ['조기출근', '점심근무', '야간연장근무', '휴일근무', '휴일연장근무', '휴일야간연장근무']:
-                                                if c in m_df.columns:
-                                                    val = pd.to_numeric(m_df.at[idx, c], errors='coerce')
-                                                    if pd.notna(val):
-                                                        other_sum += val
-                                            
-                                            pure_ot = ot_total - other_sum
-                                            if pure_ot < 0: pure_ot = 0
-                                            m_df.at[idx, '연장시간'] = pure_ot
+                                # 🚨 어떠한 데이터도 빼거나 변형하지 않습니다! (차감 로직 완전 소각)
 
                                 keywords = ['조기출근', '점심근무', '연장시간', '야간연장근무', '휴일근무', '휴일연장근무', '휴일야간연장근무']
                                 time_cols = list(dict.fromkeys([kw for kw in keywords if kw in m_df.columns]))
                                 
+                                # 🟢 [관리자 화면 처리] - 엑셀에 적힌 원본 그대로 순수 합계 출력
                                 if is_admin_mode:
                                     st.markdown(f"#### 📊 {month_label} 전 직원 연장근무 합산표")
                                     
@@ -381,6 +371,7 @@ else:
                                         if '_excel_order' in m_df.columns:
                                             agg_dict['_excel_order'] = 'min' 
                                         
+                                        # 💡 오직 엑셀 원본 데이터만 100% 흡수하여 더하기 진행
                                         summary_df = m_df.groupby(group_cols).agg(agg_dict).reset_index()
                                         summary_df['총 연장합계'] = summary_df[time_cols].sum(axis=1)
                                         
@@ -405,6 +396,7 @@ else:
                                             
                                         st.markdown(summary_df.fillna("").to_html(index=False, escape=False).replace('<table border="1" class="dataframe">', '<table class="center-table">'), unsafe_allow_html=True)
                                 
+                                # 🔵 [일반 사용자 화면 처리]
                                 else:
                                     m_total = m_df[time_cols].fillna(0).sum().sum()
                                     col_cal, col_sum = st.columns([1, 2.5])

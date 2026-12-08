@@ -92,7 +92,7 @@ st.markdown("""
             <tr>
                 <td style="padding: 15px; border: 1px solid #cbd5e1; text-align: center; font-weight: 800; color: #1e293b; background-color: #fff;">휴일근로</td>
                 <td style="padding: 15px; border: 1px solid #cbd5e1; color: #334155; font-weight: 600;">
-                    • 주말, 법정 공휴일, 근로자의 날, <b>창립기념일(5/11)</b> 근무
+                    • 주말, 법정 공휴일, 근로자의 날, <b>
                 </td>
                 <td style="padding: 15px; border: 1px solid #cbd5e1; color: #1e293b; font-weight: 700;">
                     • 8시간 이내: 통상시급의 <span style="color: #ef4444;">150%</span><br>

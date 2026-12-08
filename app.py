@@ -108,25 +108,14 @@ st.markdown("""
 kr_holidays = holidays.KR()
 excel_files = [f for f in os.listdir('.') if f.endswith('.xlsx') and not f.startswith('~') and '(시간)' not in f]
 
-# 사번순 정렬용 사원명부 업로드 (사번, 이름/성명 열이 있는 엑셀)
-roster_file = st.sidebar.file_uploader("📋 사원명부 엑셀 업로드 (사번순 정렬)", type=["xlsx"], key="roster_upload")
-roster_order = {}
-if roster_file is not None:
-    try:
-        roster_df = pd.read_excel(roster_file, dtype=str)
-        roster_df.columns = [str(c).replace(" ", "").strip() for c in roster_df.columns]
-        emp_no_col = next((c for c in roster_df.columns if any(k in c for k in ["사번", "사원번호", "직원번호"])), None)
-        roster_name_col = next((c for c in roster_df.columns if c in ["이름", "성명", "직원명", "사원명"]), None)
-        if emp_no_col and roster_name_col:
-            roster_df = roster_df[[emp_no_col, roster_name_col]].dropna()
-            roster_df[roster_name_col] = roster_df[roster_name_col].astype(str).str.replace(" ", "").str.strip()
-            roster_df[emp_no_col] = roster_df[emp_no_col].astype(str).str.replace(r"\.0$", "", regex=True).str.strip()
-            # 명부에 적힌 순서를 그대로 유지 (사번 오름차순 정렬된 명부 기준)
-            roster_order = {name: i for i, name in enumerate(roster_df[roster_name_col])}
-        else:
-            st.sidebar.error("명부에 '사번'과 '이름(또는 성명)' 열이 모두 있어야 합니다.")
-    except Exception as e:
-        st.sidebar.error(f"사원명부를 읽지 못했습니다: {e}")
+# 관리자 화면 직원 표시 순서 (사용자가 지정한 사번 순서에 대응하는 이름 순서)
+# 이름은 위에서부터 1번~21번 순서로 고정합니다.
+employee_display_order = [
+    "유강신", "정혜선", "조민권", "최보람", "박찬균", "정지윤", "김현식",
+    "한병무", "윤혜민", "김영주", "김윤영", "이현주", "고려진", "우민호",
+    "손수현", "박진갑", "정별임", "고진", "전창욱", "김원태", "황응주"
+]
+roster_order = {name.replace(" ", ""): i for i, name in enumerate(employee_display_order)}
 
 @st.cache_data(ttl=60)
 def load_data(file_paths):
@@ -372,12 +361,10 @@ else:
                                         summary_df['총 연장합계'] = summary_df[time_cols].sum(axis=1)
                                         # 직원명 기준으로 사원명부의 사번 순서를 적용합니다.
                                         summary_name_col = next((c for c in ['이름', '성명'] if c in summary_df.columns), None)
-                                        if roster_order and summary_name_col:
-                                            summary_df['_사번순서'] = summary_df[summary_name_col].astype(str).str.replace(' ', '').map(roster_order)
-                                            summary_df['_사번순서'] = summary_df['_사번순서'].fillna(999999)
-                                            summary_df = summary_df.sort_values(['_사번순서', summary_name_col], kind='stable').drop(columns=['_사번순서'])
-                                        else:
-                                            summary_df = summary_df.sort_values(by='총 연장합계', ascending=False)
+                                        if summary_name_col:
+                                            summary_df['_표시순서'] = summary_df[summary_name_col].astype(str).str.replace(' ', '').map(roster_order)
+                                            summary_df['_표시순서'] = summary_df['_표시순서'].fillna(999999)
+                                            summary_df = summary_df.sort_values(['_표시순서', summary_name_col], kind='stable').drop(columns=['_표시순서'])
                                         summary_df.rename(columns={'연장근무': '연장시간'}, inplace=True)
                                         shown_time_cols = ['연장시간' if c == '연장근무' else c for c in time_cols]
                                         

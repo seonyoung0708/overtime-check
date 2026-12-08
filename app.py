@@ -104,17 +104,6 @@ st.markdown("""
 """, unsafe_allow_html=True)
 
 # ---------------------------
-# 유틸 함수들
-# ---------------------------
-def clean_hours_val(v):
-    if pd.isna(v): return v
-    s = str(v).strip().lower()
-    if s.endswith('h'):
-        s = s[:-1].strip()
-    try: return float(s)
-    except: return pd.NA
-
-# ---------------------------
 # 데이터 로드
 # ---------------------------
 kr_holidays = holidays.KR()
@@ -123,14 +112,14 @@ FILE_NAME = excel_files[0] if excel_files else None
 
 @st.cache_data(ttl=60)
 def load_data(file_path: Optional[str]) -> Optional[pd.DataFrame]:
-    if not file_path or not os.path.exists(file_path):
-        return None
+    if not file_path or not os.path.exists(file_path): return None
     try:
         all_sheets = pd.read_excel(file_path, sheet_name=None, header=None)
         combined = []
         for sheet_name, raw in all_sheets.items():
             if raw.empty: continue
 
+            # 헤더 행 찾기
             header_row = -1
             for i in range(min(60, len(raw))):
                 row_text = "".join([str(v) for v in raw.iloc[i].values if pd.notna(v)])
@@ -141,7 +130,6 @@ def load_data(file_path: Optional[str]) -> Optional[pd.DataFrame]:
             if header_row == -1:
                 try:
                     trial = pd.read_excel(file_path, sheet_name=sheet_name, header=0)
-                    trial.columns = [str(c).replace(" ", "").strip() for c in trial.columns]
                     if any(any(k in str(col) for k in ['이름', '성명']) for col in trial.columns):
                         df_part = trial
                     else: continue
@@ -149,50 +137,37 @@ def load_data(file_path: Optional[str]) -> Optional[pd.DataFrame]:
             else:
                 df_part = pd.read_excel(file_path, sheet_name=sheet_name, header=header_row)
 
-            # 💡 1. 컬럼명 공백 제거
+            # 💡 핵심 1. 컬럼명 띄어쓰기 완전 제거 ("야간 연장근무" -> "야간연장근무")
             df_part.columns = [str(c).replace(" ", "").replace("\n", "").strip() for c in df_part.columns]
 
-            # 💡 2. '이름' 등 핵심 식별 데이터의 모든 공백(띄어쓰기, 탭 등)을 진짜 빈칸(NaN)으로 치환
+            # 💡 핵심 2. 눈에 안보이는 공백 찌꺼기들을 전부 확실한 빈칸(NaN)으로 바꿔줌
             df_part.replace(r'^\s*$', np.nan, regex=True, inplace=True)
-            
-            # 일부 데이터가 'nan', 'None' 문자열로 들어가는 경우도 진짜 빈칸으로 치환
-            df_part.replace(['nan', 'NaN', 'None', ''], np.nan, inplace=True)
 
-            # 💡 3. 가장 무식하고 강력한 채우기 (앞뒤 확인 없이 무조건 위에서 아래로 채움)
+            # 💡 핵심 3. 이름뿐만 아니라 "일자(날짜)"도 함께 복사해서 내려줌 (빈칸 날짜 살리기)
             ffill_candidates = [c for c in df_part.columns if any(k in str(c) for k in ['이름','성명','구분','생년월일','부서','소속','근무일자','일자','날짜'])]
             for c in ffill_candidates:
                 df_part[c] = df_part[c].ffill()
 
-            # 💡 4. 합계 행 제거 (이름에 '합계'가 들어간 건 아니니까, 안전하게 '업무내용', '비고' 등에만 의존하지 않고 꼼꼼히 지움)
-            # 이름 컬럼에 '합계', '소계'가 들어가면 삭제
-            name_cols = [c for c in ['이름', '성명', '구분'] if c in df_part.columns]
-            if name_cols:
-                mask_sum = df_part[name_cols].astype(str).apply(lambda col: col.str.contains('합계|소계|총합', na=False)).any(axis=1)
-                df_part = df_part[~mask_sum]
-            else:
-                mask_sum = df_part.astype(str).apply(lambda col: col.str.contains('합계|소계|총합', na=False)).any(axis=1)
+            # 💡 핵심 4. 애꿎은 줄이 삭제되지 않도록 오직 이름/일자에 적힌 '합계'만 삭제
+            check_cols = [c for c in df_part.columns if any(k in c for k in ['이름','성명','일자','날짜','근무일자'])]
+            if check_cols:
+                mask_sum = df_part[check_cols].astype(str).apply(lambda col: col.str.contains('합계|소계', na=False)).any(axis=1)
                 df_part = df_part[~mask_sum]
 
-            # 병합 컬럼 정리 (구버전 엑셀 양식 호환)
-            merge_map = {
-                '연장시간': ['연장시간', '총연장시간', '총연장시간(일)'],
-                '휴일근무': ['휴일근무', '총휴일근무', '휴일시간'],
-                '휴일연장근무': ['휴일연장근무', '총휴일연장근무', '휴일연장시간']
-            }
-            for target, variants in merge_map.items():
-                present = [c for c in df_part.columns if c in variants]
-                if present:
-                    df_part[target] = df_part[present].apply(pd.to_numeric, errors='coerce').max(axis=1)
-                    to_drop = [c for c in present if c != target]
-                    if to_drop:
-                        df_part.drop(columns=to_drop, inplace=True)
-
+            # (과거에 수당들을 억지로 빼거나 합치던 엉터리 로직 완전 삭제!)
             combined.append(df_part)
 
         if not combined: return None
         combined_df = pd.concat(combined, ignore_index=True)
 
-        # 시간 값(h) 변환
+        # "h" 글자 지우고 숫자로 변환
+        def clean_hours_val(v):
+            if pd.isna(v): return v
+            s = str(v).strip().lower()
+            if s.endswith('h'): s = s[:-1].strip()
+            try: return float(s)
+            except: return pd.NA
+
         for c in combined_df.columns:
             if any(k in str(c) for k in ['시간','근무','출근','연장']):
                 combined_df[c] = combined_df[c].apply(clean_hours_val)
@@ -200,7 +175,6 @@ def load_data(file_path: Optional[str]) -> Optional[pd.DataFrame]:
 
         if '생년월일' in combined_df.columns:
             def fmt_birth(x):
-                if pd.isna(x): return ""
                 if isinstance(x, datetime.datetime): return x.strftime('%y%m%d')
                 s = str(x).split(' ')[0].replace('-', '').replace('.', '').replace('/', '').strip()
                 if len(s) == 8: return s[2:]
@@ -214,7 +188,7 @@ def load_data(file_path: Optional[str]) -> Optional[pd.DataFrame]:
         return None
 
 # ---------------------------
-# 앱 실행
+# 앱 실행 (UI 부분)
 # ---------------------------
 df = load_data(FILE_NAME)
 
@@ -268,13 +242,14 @@ else:
                     date_col = possible[0] if possible else None
 
                 if date_col:
+                    # 날짜 변환 방탄 로직
                     def clean_date_val(d):
                         if pd.isna(d): return d
                         if isinstance(d, (datetime.date, datetime.datetime, pd.Timestamp)): return d
                         s = str(d)
-                        s = re.sub(r'$.*?$', '', s)
-                        s = re.sub(r'$.*?$', '', s)
-                        s = re.sub(r'[^0-9\-\./]', '', s)
+                        s = re.sub(r'$.*?$', '', s) # (월) 제거
+                        s = re.sub(r'$.*?$', '', s) # [월] 제거
+                        s = re.sub(r'[^0-9\-\./]', '', s) # 완전한 숫자와 기호만 남김
                         s = s.replace('.', '-').replace('/', '-')
                         return s
 
@@ -323,14 +298,15 @@ else:
                                     m_df = year_data[year_data['월'] == m_num].copy()
                                     worked_dates = m_df[date_col].dt.date.unique().tolist()
                                     
-                                    # 차감 계산 로직 삭제, 엑셀 컬럼 그대로 합산
-                                    keywords = ['조기출근', '점심근무', '연장근무', '야간연장근무', '휴일근무', '휴일연장근무', '휴일야간연장근무']
+                                    # 💡 핵심 5. 엑셀의 "분홍색 수당 항목"만 콕 집어서 '있는 그대로' 합산합니다!
+                                    # (절대 서로 빼거나 차감하지 않음)
+                                    keywords = ['조기출근', '점심근무', '연장근무', '야간연장근무', '휴일근무', '휴일연장근무', '휴일야간연장근무', '야간근무']
                                     
-                                    # 예전 양식 호환 (연장근무 없고 연장시간만 있는 경우)
+                                    # 만약 '연장근무' 칸이 아예 없는 옛날 양식이면 '연장시간'을 대신 사용
                                     if '연장근무' not in m_df.columns and '연장시간' in m_df.columns:
-                                        keywords = ['조기출근', '점심근무', '연장시간', '야간연장근무', '휴일근무', '휴일연장근무', '휴일야간연장근무']
+                                        keywords = ['조기출근', '점심근무', '연장시간', '야간연장근무', '휴일근무', '휴일연장근무', '휴일야간연장근무', '야간근무']
 
-                                    time_cols = list(dict.fromkeys([kw for kw in keywords if kw in m_df.columns]))
+                                    time_cols = [kw for kw in keywords if kw in m_df.columns]
                                     m_total = m_df[time_cols].fillna(0).sum().sum() if time_cols else 0
 
                                     col_cal, col_sum = st.columns([1, 2.5])
@@ -377,7 +353,9 @@ else:
                                     for c in time_cols:
                                         if c not in display_cols: display_cols.append(c)
 
-                                    if date_col not in display_cols: display_cols.append(date_col)
+                                    # 만약 엑셀에 적힌 파란색 '총연장시간'도 보여주고 싶다면 추가
+                                    if '총연장시간' in m_df.columns and '총연장시간' not in display_cols:
+                                        display_cols.append('총연장시간')
 
                                     f_df = m_df[display_cols].copy()
                                     f_df[date_col] = m_df.apply(lambda r: f"{r[date_col].strftime('%Y-%m-%d')}" , axis=1)
@@ -389,10 +367,14 @@ else:
                                     for col in time_cols:
                                         sum_row[col] = f_df[col].fillna(0).sum() if col in f_df.columns else ""
                                     
+                                    # 총연장시간(참고용 파란칸) 합계도 하단에 표시
+                                    if '총연장시간' in f_df.columns:
+                                        sum_row['총연장시간'] = f_df['총연장시간'].fillna(0).sum()
+                                    
                                     f_df = pd.concat([f_df, pd.DataFrame([sum_row])], ignore_index=True)
 
                                     for col in f_df.columns:
-                                        if col in time_cols: f_df[col] = f_df[col].apply(fmt_num)
+                                        if col in time_cols or col == '총연장시간': f_df[col] = f_df[col].apply(fmt_num)
                                         elif '시간' in str(col): f_df[col] = f_df[col].apply(fmt_time)
                                     
                                     st.markdown(f_df.fillna("").to_html(index=False, escape=False).replace('<table border="1" class="dataframe">', '<table class="center-table">'), unsafe_allow_html=True)

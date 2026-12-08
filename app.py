@@ -48,6 +48,60 @@ st.markdown(f"<h3>{logo_html}코스맥스펫(주)</h3>", unsafe_allow_html=True)
 st.markdown("<h1>⏰ 개인별 연장근무 상세 조회</h1>", unsafe_allow_html=True)
 st.markdown("<br>", unsafe_allow_html=True)
 
+# 4. 수당 지급 기준 표
+st.markdown("""
+<div style="background-color: #f8fafc; border: 1px solid #e2e8f0; border-radius: 12px; padding: 25px; margin: 20px 0; box-shadow: 0 2px 4px rgba(0,0,0,0.05);">
+    <h3 style="color: #004aad; font-size: 1.4rem !important; margin-bottom: 15px !important; text-align: left; font-weight: 900;">1. 수당 지급 기준</h3>
+    <table style="width: 100%; border-collapse: collapse; background-color: white; border-radius: 8px; overflow: hidden; border: 1px solid #cbd5e1;">
+        <thead>
+            <tr style="background-color: #f1f5f9;">
+                <th style="padding: 15px; border: 1px solid #cbd5e1; width: 15%; text-align: center; color: #475569; font-weight: 800;">구분</th>
+                <th style="padding: 15px; border: 1px solid #cbd5e1; width: 45%; text-align: left; color: #475569; font-weight: 800;">발생 기준</th>
+                <th style="padding: 15px; border: 1px solid #cbd5e1; width: 40%; text-align: left; color: #475569; font-weight: 800;">수당 지급률</th>
+            </tr>
+        </thead>
+        <tbody>
+            <tr>
+                <td style="padding: 15px; border: 1px solid #cbd5e1; text-align: center; font-weight: 800; color: #1e293b; background-color: #fff;">조기출근</td>
+                <td style="padding: 15px; border: 1px solid #cbd5e1; color: #334155; font-weight: 600;">
+                    • 평일 정규 근무시간(08:30) <b>이전에 조기 출근</b>하여 근무
+                </td>
+                <td style="padding: 15px; border: 1px solid #cbd5e1; color: #1e293b; font-weight: 700;">통상시급의 <span style="color: #ef4444;">150% (1.5배)</span></td>
+            </tr>
+            <tr>
+                <td style="padding: 15px; border: 1px solid #cbd5e1; text-align: center; font-weight: 800; color: #1e293b; background-color: #fff;">연장근로</td>
+                <td style="padding: 15px; border: 1px solid #cbd5e1; color: #334155; font-weight: 600;">
+                    • 평일 정규 근무시간(17:30) 이후 근무<br>
+                    • <b>점심 휴게시간(12:30~13:30) 중 근무</b>
+                </td>
+                <td style="padding: 15px; border: 1px solid #cbd5e1; color: #1e293b; font-weight: 700;">통상시급의 <span style="color: #ef4444;">150% (1.5배)</span></td>
+            </tr>
+            <tr>
+                <td style="padding: 15px; border: 1px solid #cbd5e1; text-align: center; font-weight: 800; color: #1e293b; background-color: #fff;">야간연장근로</td>
+                <td style="padding: 15px; border: 1px solid #cbd5e1; color: #334155; font-weight: 600;">
+                    • 평일 연장근로 중 <b>야간(22:00~06:00)</b>에 해당하는 근무
+                </td>
+                <td style="padding: 15px; border: 1px solid #cbd5e1; color: #1e293b; font-weight: 700;">
+                    <span style="font-size: 0.9rem; color: #64748b;">※ 연장근로 1.5배 + 야간근로 0.5배</span><br>
+                    통상시급의 <span style="color: #ef4444; font-size: 1.1em;">200% (2.0배)</span>
+                </td>
+            </tr>
+            <tr>
+                <td style="padding: 15px; border: 1px solid #cbd5e1; text-align: center; font-weight: 800; color: #1e293b; background-color: #fff;">휴일근로</td>
+                <td style="padding: 15px; border: 1px solid #cbd5e1; color: #334155; font-weight: 600;">
+                    • 주말, 법정 공휴일, 근로자의 날, <b>창립기념일(5/11)</b> 근무
+                </td>
+                <td style="padding: 15px; border: 1px solid #cbd5e1; color: #1e293b; font-weight: 700;">
+                    • 8시간 이내: 통상시급의 <span style="color: #ef4444;">150%</span><br>
+                    • 8시간 초과: 통상시급의 <span style="color: #ef4444;">200% (2배)</span>
+                </td>
+            </tr>
+        </tbody>
+    </table>
+    <p style="margin-top: 12px; font-size: 0.95rem; color: #64748b; font-weight: 600;">※ 휴일근로는 8시간을 초과하면 '휴일+연장'이 중복되어 200%가 적용됩니다.</p>
+</div>
+""", unsafe_allow_html=True)
+
 # ---------------------------
 # 유틸 함수들
 # ---------------------------
@@ -55,26 +109,21 @@ def safe_str(x):
     return "" if pd.isna(x) else str(x)
 
 def remove_bracket_text(s: str) -> str:
-    """괄호/대괄호 안의 요일 등 부가정보 제거, 앞뒤 공백 제거"""
     if pd.isna(s):
         return s
     s = str(s)
-    # 괄호/대괄호 내용 제거 (e.g. "11/2 (월)" -> "11/2")
     s = re.sub(r'$.*?$', '', s)
     s = re.sub(r'$.*?$', '', s)
     return s.strip()
 
 def normalize_date_str(s: str) -> str:
-    """날짜 문자열을 pandas가 읽기 쉬운 형태로 치환"""
     if pd.isna(s):
         return s
     s = remove_bracket_text(s)
-    # 일부 '2026.11.02' 형태, '11/02' 등 일반적 형태로 변환
     s = s.replace('.', '-').replace('/', '-').strip()
     return s
 
 def clean_hours_val(v):
-    """ '2.5h' 또는 '2h' 등을 숫자로 정리 """
     if pd.isna(v):
         return v
     s = str(v).strip().lower()
@@ -124,20 +173,20 @@ def load_data(file_path: Optional[str]) -> Optional[pd.DataFrame]:
             else:
                 df_part = pd.read_excel(file_path, sheet_name=sheet_name, header=header_row)
 
-            # 💡 [핵심 수정] 컬럼명에서 띄어쓰기(공백)를 완벽하게 제거! ("야간 연장근무" -> "야간연장근무")
+            # 컬럼명에서 띄어쓰기 완전 제거 (이 부분이 핵심!)
             df_part.columns = [str(c).replace(" ", "").replace("\n", "").strip() for c in df_part.columns]
 
-            # 1) 병합셀 문제 보정: 가장 먼저 forward-fill 실행
+            # 병합셀 문제 보정
             ffill_candidates = [c for c in df_part.columns if any(k in str(c) for k in ['이름','성명','구분','생년월일','부서','소속','근무일자','일자','날짜'])]
             for c in ffill_candidates:
                 df_part[c] = df_part[c].ffill()
 
-            # 2) 합계/소계 행 제거
+            # 합계/소계 행 제거 (완전한 코드)
             mask_sum = df_part.astype(str).apply(lambda col: col.str.contains('합계|소계|총', na=False)).any(axis=1)
             if mask_sum.any():
                 df_part = df_part[~mask_sum]
 
-            # 3) 통합 컬럼 정리
+            # 통합 컬럼 정리
             merge_map = {
                 '연장시간': ['연장시간', '연장근무', '총연장시간', '총연장시간(일)'],
                 '휴일근무': ['휴일근무', '총휴일근무', '휴일시간'],

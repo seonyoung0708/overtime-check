@@ -210,7 +210,7 @@ else:
             c1, c2 = st.columns(2)
             # 💡 [보안 수정] 괄호 안의 관리자 안내 텍스트를 깨끗하게 삭제했습니다!
             input_name = c1.text_input("👤 이름", value=s_name)
-            input_birth = c2.text_input("🔒 생년월일(6자리)", value=s_birth, type="password")
+            input_birth = c2.text_input("🔒 생년월일 또는 관리자 비밀번호", value=s_birth, type="password")
             remember_me = st.checkbox("💾 내 정보 계속 기억하기", value=True if s_name else False)
             submit = st.form_submit_button("내역 조회하기", use_container_width=True)
 
@@ -227,8 +227,8 @@ else:
             search_name = input_name.replace(" ", "")
             search_birth = input_birth.replace(" ", "")
             
-            # 관리자 모드 백도어 (화면에는 안 보이지만 입력하면 작동)
-            is_admin_mode = (search_name in ["관리자", "전체", "admin"] and search_birth == "0032")
+            # 관리자 로그인: 이름에 관리자, 비밀번호에 0038 입력
+            is_admin_mode = (search_name in ["관리자", "전체", "admin"] and search_birth == "0038")
             
             if is_admin_mode:
                 user_data = df.copy() 

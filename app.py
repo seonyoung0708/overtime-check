@@ -107,12 +107,11 @@ kr_holidays = holidays.KR()
 excel_files = [f for f in os.listdir('.') if f.endswith('.xlsx') and not f.startswith('~')]
 FILE_NAME = excel_files[0] if excel_files else None
 
-# 파일 이름에서 기준 연도 추출 (없으면 2026 기본값)
+# 파일 이름에서 연도 추출 (없으면 2026 기본값)
 DEFAULT_YEAR = 2026
 if FILE_NAME:
     year_match = re.search(r'(20\d{2})', FILE_NAME)
-    if year_match:
-        DEFAULT_YEAR = int(year_match.group(1))
+    if year_match: DEFAULT_YEAR = int(year_match.group(1))
 
 @st.cache_data(ttl=60)
 def load_data(file_path):
@@ -121,7 +120,6 @@ def load_data(file_path):
         all_sheets = pd.read_excel(file_path, sheet_name=None, header=None)
         combined_df = pd.DataFrame()
         for sheet_name, temp_df in all_sheets.items():
-            # 💡 [방어벽 1] 요약 시트 무시 (중복 2배 뻥튀기 방지)
             if "(시간)" in str(sheet_name): 
                 continue
                 
@@ -137,12 +135,11 @@ def load_data(file_path):
                 df_part = pd.read_excel(file_path, sheet_name=sheet_name, header=header_row)
                 df_part.columns = [str(c).replace(" ", "").replace("\n", "").strip() for c in df_part.columns]
                 
-                # 💡 [방어벽 2] 빈칸 덮어쓰기 전, 엑셀 맨 아래 "합계/소계" 줄 무조건 박살내기! (29번 줄 둔갑 방지)
-                front_cols = df_part.columns[:10]
-                mask_sum = df_part[front_cols].astype(str).apply(lambda x: x.str.contains('합계|소계|총합', na=False)).any(axis=1)
+                # 💡 [방어벽 1] 2배 뻥튀기 완벽 차단! (빈칸 채우기 전에 합계 줄부터 먼저 지워버림)
+                check_cols = df_part.columns[:15]
+                mask_sum = df_part[check_cols].astype(str).apply(lambda col: col.str.contains('합계|소계|총합', na=False)).any(axis=1)
                 df_part = df_part[~mask_sum]
                 
-                # 보이지 않는 빈칸 확실히 뚫어주기
                 df_part.replace(r'^\s*$', np.nan, regex=True, inplace=True)
                 df_part.replace(['nan', 'NaN', 'None', ''], np.nan, inplace=True)
                 
@@ -150,7 +147,6 @@ def load_data(file_path):
                 for c in ffill_cols: 
                     df_part[c] = df_part[c].ffill()
 
-                # 원본 유지 (컬럼 묶어주기)
                 merge_map = {
                     '연장시간': ['연장시간', '연장근무', '총연장시간', '총연장시간(일)'],
                     '휴일근무': ['휴일근무', '총휴일근무', '휴일시간'],
@@ -162,16 +158,11 @@ def load_data(file_path):
                         df_part[target] = df_part[present].apply(pd.to_numeric, errors='coerce').max(axis=1)
                         drops = [c for c in present if c != target]
                         if drops: df_part.drop(columns=drops, inplace=True)
-
+                
                 combined_df = pd.concat([combined_df, df_part], ignore_index=True)
                 
         if combined_df.empty: return None
         
-        # 💡 [방어벽 3] 똑같은 줄이 또 들어오면 하나 삭제 (중복 뻥튀기 2중 차단)
-        dup_cols = [c for c in ['이름', '성명', '일자', '날짜', '근무일자', '시작시간', '종료시간', '조기출근', '점심근무', '연장시간'] if c in combined_df.columns]
-        if dup_cols:
-            combined_df = combined_df.drop_duplicates(subset=dup_cols)
-
         def clean_h(val):
             if pd.isna(val): return val
             s = str(val).strip().lower()
@@ -241,29 +232,29 @@ else:
                 if not date_col and 'Unnamed: 4' in user_data.columns: date_col = 'Unnamed: 4'
                 
                 if date_col:
-                    # 💡 [방어벽 4] 11/2 처럼 연도가 없는 날짜에 2026년을 강제로 붙여서 유령 연도(1년 달력) 싹둑 자르기!
+                    # 💡 [방어벽 2] 1일~16일 날짜 완벽 부활 로직! (연도 누락 시 무조건 파일 기준 연도로 강제 결합)
                     def clean_date_val(d):
                         if pd.isna(d): return d
                         if isinstance(d, (datetime.date, datetime.datetime, pd.Timestamp)): return d
                         s = str(d).strip()
                         s = re.sub(r'$.*?$', '', s) 
                         s = re.sub(r'$.*?$', '', s) 
-                        s = s.strip()
+                        # 이미 날짜 형태에 공백이 들어간 경우(예: 2026-11-02 00:00) 대비
+                        if ' ' in s:
+                            s = s.split(' ')[0]
+                        s = re.sub(r'[^0-9\-\./]', '', s) 
+                        s = s.replace('.', '-').replace('/', '-').strip()
                         
-                        match = re.match(r'^(\d{1,2})[/\.\-](\d{1,2})$', s)
-                        if match:
-                            s = f"{DEFAULT_YEAR}-{match.group(1).zfill(2)}-{match.group(2).zfill(2)}"
-                        else:
-                            s = re.sub(r'[^0-9\-\./]', '', s)
-                            s = s.replace('.', '-').replace('/', '-')
+                        parts = s.split('-')
+                        if len(parts) == 2 and parts[0] and parts[1]:
+                            s = f"{DEFAULT_YEAR}-{parts[0].zfill(2)}-{parts[1].zfill(2)}"
+                        elif len(parts) == 3 and len(parts[0]) == 2:
+                            s = f"20{parts[0]}-{parts[1].zfill(2)}-{parts[2].zfill(2)}"
                         return s
                         
                     user_data[date_col] = user_data[date_col].apply(clean_date_val)
                     user_data['_parsed_date'] = pd.to_datetime(user_data[date_col], errors='coerce', dayfirst=False)
                     user_data = user_data[user_data['_parsed_date'].notna()].copy()
-                    
-                    # 2000년보다 작은 에러 연도는 아예 쳐내서 리스트에 뜨지 않게 함
-                    user_data = user_data[user_data['_parsed_date'].dt.year > 2000]
                     
                     user_data[date_col] = user_data['_parsed_date']
                     user_data.drop(columns=['_parsed_date'], inplace=True)
@@ -272,6 +263,10 @@ else:
                     user_data['휴일여부'] = user_data[date_col].apply(lambda d: True if d.dayofweek >= 5 or d.date() in kr_holidays or (d.month == 5 and d.day == 11) else False)
                     user_data['년도'] = user_data[date_col].dt.year
                     user_data['월'] = user_data[date_col].dt.month
+                    
+                    # 💡 유령 연도는 완전히 삭제
+                    user_data = user_data[user_data['년도'] > 2000]
+                    
                     years = sorted(user_data['년도'].unique(), reverse=True)
                     st.markdown("<hr style='margin:20px 0;'>", unsafe_allow_html=True)
                     selected_year = st.radio("📅 조회할 년도를 선택하세요:", years, horizontal=True)
@@ -302,7 +297,7 @@ else:
                                 m_df = year_data[year_data['월'] == m_num].copy()
                                 worked_dates = m_df[date_col].dt.date.unique().tolist()
                                 
-                                # 💡 [원상복구 완벽] 10월 정상 계산을 위한 뺄셈(차감) 로직 100% 절대 사수
+                                # 💡 10월 원본 수당 계산 로직 (차감식) 100% 보존
                                 for idx in m_df.index:
                                     is_holiday_now = m_df.at[idx, '휴일여부']
                                     
